@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ROMA RACER — 3D Arcade Edition</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800;900&family=Inter:wght@400;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Top Arcade HUD -->
+      <div id="hud-top" class="hud hidden">
+        <div class="hud-panel hud-left">
+          <div class="hud-label">SCORE</div>
+          <div id="hud-score" class="hud-value">000000</div>
+          <div class="hud-sub">STAGE <span id="hud-stage">1</span>/3 · <span id="hud-stage-name">SUNSET COAST</span></div>
+        </div>
+
+        <div class="hud-panel hud-center">
+          <div class="hud-label">TIME</div>
+          <div id="hud-time" class="hud-time">60</div>
+          <div class="progress-track">
+            <div id="hud-progress-fill" class="progress-fill"></div>
+            <div class="progress-car">🏎️</div>
+          </div>
+        </div>
+
+        <div class="hud-panel hud-right">
+          <div class="hud-label">POS / DIST</div>
+          <div id="hud-dist" class="hud-value">0.0 KM</div>
+          <div class="hud-sub">BEST <span id="hud-best">000000</span></div>
+        </div>
+      </div>
+
+      <!-- Center Announcements (3-2-1-GO, CHECKPOINT, STAGE CLEAR) -->
+      <div id="announcement" class="announcement hidden"></div>
+
+      <!-- Bottom Arcade Dashboard -->
+      <div id="hud-bottom" class="hud-bottom hidden">
+        <div class="dash-left">
+          <div class="radio-badge" id="btn-radio" title="Toggle Radio (M)">
+            <span class="radio-icon">♪</span>
+            <span id="hud-radio">FM: OUTRUN SYNTH</span>
+          </div>
+          <div class="cam-badge" id="btn-cam" title="Toggle Camera (C)">
+            CAM: <span id="hud-cam">CHASE</span>
+          </div>
+        </div>
+
+        <div class="dash-right">
+          <div class="turbo-box">
+            <div class="hud-label">TURBO <span class="key-hint">[SHIFT/SPACE]</span></div>
+            <div class="turbo-bar">
+              <div id="hud-turbo-fill" class="turbo-fill"></div>
+            </div>
+          </div>
+          <div class="rpm-box">
+            <div class="hud-label">RPM</div>
+            <div class="rpm-bar" id="hud-rpm-bar"></div>
+          </div>
+          <div class="speed-box">
+            <div id="hud-speed" class="speed-num">000</div>
+            <div class="speed-unit">KM/H</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Title / Stage Select Overlay -->
+      <div id="overlay-title" class="overlay">
+        <div class="title-card">
+          <div class="badge-retro">FERRARI ROMA · TIME ATTACK</div>
+          <h1 class="game-title">
+            <span class="title-roma">ROMA</span>
+            <span class="title-racer">HORIZON</span>
+          </h1>
+          <p class="subtitle">Giallo Modena Ferrari Roma · High-Speed Checkpoint Racing</p>
+
+          <div class="stage-select">
+            <button class="stage-btn active" data-stage="0">
+              <span class="stage-num">01</span>
+              <span class="stage-name">SUNSET COAST</span>
+              <span class="stage-desc">Ocean Highway · Palms</span>
+            </button>
+            <button class="stage-btn" data-stage="1">
+              <span class="stage-num">02</span>
+              <span class="stage-name">NEON METRO</span>
+              <span class="stage-desc">Night City · Synth Lights</span>
+            </button>
+            <button class="stage-btn" data-stage="2">
+              <span class="stage-num">03</span>
+              <span class="stage-name">ALPINE DUSK</span>
+              <span class="stage-desc">Mountain Curves · Twilight</span>
+            </button>
+          </div>
+
+          <button id="btn-start" class="start-btn">START ENGINE</button>
+
+          <div class="controls-grid">
+            <div><kbd>W</kbd> / <kbd>↑</kbd> Accelerate</div>
+            <div><kbd>S</kbd> / <kbd>↓</kbd> Brake</div>
+            <div><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> Steer</div>
+            <div><kbd>SHIFT</kbd> / <kbd>SPACE</kbd> Turbo Boost</div>
+            <div><kbd>C</kbd> Camera View</div>
+            <div><kbd>M</kbd> Radio / Mute</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Game Over / Victory Overlay -->
+      <div id="overlay-gameover" class="overlay hidden">
+        <div class="title-card gameover-card">
+          <h2 id="gameover-title" class="gameover-title">TIME UP!</h2>
+          <p id="gameover-subtitle" class="subtitle">The Ferrari Roma ran out of time before the checkpoint.</p>
+          <div class="stats-summary">
+            <div class="stat-item">
+              <span class="hud-label">FINAL SCORE</span>
+              <span id="final-score" class="stat-val">0</span>
+            </div>
+            <div class="stat-item">
+              <span class="hud-label">DISTANCE</span>
+              <span id="final-dist" class="stat-val">0.0 KM</span>
+            </div>
+            <div class="stat-item">
+              <span class="hud-label">TOP SPEED</span>
+              <span id="final-top-speed" class="stat-val">0 KM/H</span>
+            </div>
+          </div>
+          <button id="btn-restart" class="start-btn">RACE AGAIN</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
