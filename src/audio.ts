@@ -3,24 +3,31 @@ export type RadioMode = 'OUTRUN SYNTH' | '8-BIT RAD' | 'OFF';
 const RADIO_MODES: RadioMode[] = ['OUTRUN SYNTH', '8-BIT RAD', 'OFF'];
 
 /**
- * Procedural Web Audio API sound engine:
- * - Multi-harmonic Ferrari Twin-Turbo V8 synthesis driven by real RPM, throttle load & gear shifts
- * - WaveShaper exhaust saturation + resonant intake/exhaust filtering + turbo spool whistle
- * - DCT upshift pop / downshift rev-match blip, tire screech, crash & checkpoint SFX
- * - Toggleable synthwave / 8-bit chiptune background radio
+ * Real-Sample + Hybrid Web Audio Engine:
+ * - Loads real Ferrari F8 Tributo 3.9L Twin-Turbo V8 audio (`public/audio/ferrari-v8.opus`)
+ * - Automatically extracts seamless crossfaded Low/Mid-RPM and High-RPM loop buffers
+ * - Pitch-shifts (`playbackRate`) and crossfades between loops in real time from RPM & throttle load
+ * - Falls back seamlessly to multi-harmonic V8 synthesis while loading
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
 
-  // V8 Engine nodes
+  // Real Ferrari V8 sample loop nodes
+  private sampleLoaded = false;
+  private sampleLoading = false;
+  private lowLoopSrc: AudioBufferSourceNode | null = null;
+  private highLoopSrc: AudioBufferSourceNode | null = null;
+  private lowLoopGain: GainNode | null = null;
+  private highLoopGain: GainNode | null = null;
+  private sampleFilter: BiquadFilterNode | null = null;
+  private sampleMasterGain: GainNode | null = null;
+
+  // Fallback synth V8 nodes (active until sample finishes decoding)
   private oscSub: OscillatorNode | null = null;
   private oscFund: OscillatorNode | null = null;
-  private oscHarm1: OscillatorNode | null = null;
-  private oscHarm2: OscillatorNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
-  private exhaustFormant: BiquadFilterNode | null = null;
-  private engineGain: GainNode | null = null;
+  private synthGain: GainNode | null = null;
 
   // Turbo spool whistle
   private turboOsc: OscillatorNode | null = null;
@@ -48,78 +55,58 @@ export class SoundEngine {
     this.ctx = new AudioCtx();
 
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = 0.44;
+    this.masterGain.gain.value = 0.48;
     this.masterGain.connect(this.ctx.destination);
 
-    // 1. Ferrari V8 Multi-Oscillator Stack + Soft-Clip WaveShaper Saturation
+    // 1. Real Ferrari V8 Sample Pipeline
+    this.sampleFilter = this.ctx.createBiquadFilter();
+    this.sampleFilter.type = 'lowpass';
+    this.sampleFilter.frequency.value = 2600;
+    this.sampleFilter.Q.value = 0.8;
+
+    this.sampleMasterGain = this.ctx.createGain();
+    this.sampleMasterGain.gain.value = 0;
+
+    this.lowLoopGain = this.ctx.createGain();
+    this.lowLoopGain.gain.value = 1;
+    this.highLoopGain = this.ctx.createGain();
+    this.highLoopGain.gain.value = 0;
+
+    this.lowLoopGain.connect(this.sampleFilter);
+    this.highLoopGain.connect(this.sampleFilter);
+    this.sampleFilter.connect(this.sampleMasterGain);
+    this.sampleMasterGain.connect(this.masterGain);
+
+    this.loadRealFerrariSample();
+
+    // 2. Fallback V8 Synth (used only during initial ~200ms fetch/decode)
     this.oscSub = this.ctx.createOscillator();
     this.oscFund = this.ctx.createOscillator();
-    this.oscHarm1 = this.ctx.createOscillator();
-    this.oscHarm2 = this.ctx.createOscillator();
-
     this.oscSub.type = 'triangle';
     this.oscFund.type = 'sawtooth';
-    this.oscHarm1.type = 'sawtooth';
-    this.oscHarm2.type = 'triangle';
-
-    const gSub = this.ctx.createGain();
-    const gFund = this.ctx.createGain();
-    const gHarm1 = this.ctx.createGain();
-    const gHarm2 = this.ctx.createGain();
-    gSub.gain.value = 0.48;
-    gFund.gain.value = 0.35;
-    gHarm1.gain.value = 0.22;
-    gHarm2.gain.value = 0.14;
-
-    const shaper = this.ctx.createWaveShaper();
-    shaper.curve = makeExhaustSaturationCurve(22);
-    shaper.oversample = '2x';
-
-    this.exhaustFormant = this.ctx.createBiquadFilter();
-    this.exhaustFormant.type = 'peaking';
-    this.exhaustFormant.frequency.value = 240;
-    this.exhaustFormant.Q.value = 1.6;
-    this.exhaustFormant.gain.value = 5.5;
-
     this.engineFilter = this.ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
-    this.engineFilter.frequency.value = 280;
-    this.engineFilter.Q.value = 2.2;
-
-    this.engineGain = this.ctx.createGain();
-    this.engineGain.gain.value = 0;
-
-    this.oscSub.connect(gSub);
-    this.oscFund.connect(gFund);
-    this.oscHarm1.connect(gHarm1);
-    this.oscHarm2.connect(gHarm2);
-
-    gSub.connect(shaper);
-    gFund.connect(shaper);
-    gHarm1.connect(shaper);
-    gHarm2.connect(shaper);
-
-    shaper.connect(this.exhaustFormant);
-    this.exhaustFormant.connect(this.engineFilter);
-    this.engineFilter.connect(this.engineGain);
-    this.engineGain.connect(this.masterGain);
-
+    this.engineFilter.frequency.value = 320;
+    this.synthGain = this.ctx.createGain();
+    this.synthGain.gain.value = 0;
+    this.oscSub.connect(this.engineFilter);
+    this.oscFund.connect(this.engineFilter);
+    this.engineFilter.connect(this.synthGain);
+    this.synthGain.connect(this.masterGain);
     this.oscSub.start();
     this.oscFund.start();
-    this.oscHarm1.start();
-    this.oscHarm2.start();
 
-    // 2. Twin-Turbo Spool Whistle
+    // 3. Twin-Turbo Spool Whistle
     this.turboOsc = this.ctx.createOscillator();
     this.turboOsc.type = 'sine';
-    this.turboOsc.frequency.value = 2400;
+    this.turboOsc.frequency.value = 2600;
     this.turboGain = this.ctx.createGain();
     this.turboGain.gain.value = 0;
     this.turboOsc.connect(this.turboGain);
     this.turboGain.connect(this.masterGain);
     this.turboOsc.start();
 
-    // 3. Tire Screech Noise Generator
+    // 4. Tire Screech Noise Generator
     const bufferSize = this.ctx.sampleRate * 1.5;
     const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
@@ -147,6 +134,43 @@ export class SoundEngine {
     this.startBgmLoop();
   }
 
+  private async loadRealFerrariSample() {
+    if (!this.ctx || this.sampleLoading || this.sampleLoaded) return;
+    this.sampleLoading = true;
+
+    try {
+      const base = import.meta.env.BASE_URL || '/';
+      const url = `${base}audio/ferrari-v8.opus`;
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const arr = await resp.arrayBuffer();
+      const decoded = await this.ctx.decodeAudioData(arr);
+
+      // Scan decoded buffer for best sustained Low/Mid-RPM and High-RPM loop windows
+      const { lowStart, highStart } = findBestRpmWindows(decoded, 1.35);
+      const lowBuffer = extractCrossfadedLoop(this.ctx, decoded, lowStart, 1.35, 0.14);
+      const highBuffer = extractCrossfadedLoop(this.ctx, decoded, highStart, 1.35, 0.14);
+
+      this.lowLoopSrc = this.ctx.createBufferSource();
+      this.lowLoopSrc.buffer = lowBuffer;
+      this.lowLoopSrc.loop = true;
+      this.lowLoopSrc.connect(this.lowLoopGain!);
+      this.lowLoopSrc.start();
+
+      this.highLoopSrc = this.ctx.createBufferSource();
+      this.highLoopSrc.buffer = highBuffer;
+      this.highLoopSrc.loop = true;
+      this.highLoopSrc.connect(this.highLoopGain!);
+      this.highLoopSrc.start();
+
+      this.sampleLoaded = true;
+    } catch {
+      // Keep fallback synth if sample fails to load
+    } finally {
+      this.sampleLoading = false;
+    }
+  }
+
   public getRadioMode(): RadioMode {
     return RADIO_MODES[this.radioIdx];
   }
@@ -156,10 +180,6 @@ export class SoundEngine {
     return this.getRadioMode();
   }
 
-  /**
-   * Updates the V8 engine synthesis from real RPM (1000..8500), throttle load (0..1),
-   * turbo state, and tire screech.
-   */
   public updateEngine(
     rpm: number,
     throttleLoad: number,
@@ -167,79 +187,89 @@ export class SoundEngine {
     screechAmount: number,
     active: boolean
   ) {
-    if (
-      !this.ctx ||
-      !this.oscSub ||
-      !this.oscFund ||
-      !this.oscHarm1 ||
-      !this.oscHarm2 ||
-      !this.engineFilter ||
-      !this.exhaustFormant ||
-      !this.engineGain ||
-      !this.turboOsc ||
-      !this.turboGain ||
-      !this.screechGain
-    ) {
+    if (!this.ctx || !this.screechGain || !this.turboOsc || !this.turboGain) {
       return;
     }
 
     const now = this.ctx.currentTime;
+    const rpmNorm = Math.max(0, Math.min(1, (rpm - 1000) / 7500));
+
     if (!active) {
-      this.engineGain.gain.setTargetAtTime(0, now, 0.06);
+      if (this.sampleMasterGain) this.sampleMasterGain.gain.setTargetAtTime(0, now, 0.06);
+      if (this.synthGain) this.synthGain.gain.setTargetAtTime(0, now, 0.06);
       this.turboGain.gain.setTargetAtTime(0, now, 0.05);
       this.screechGain.gain.setTargetAtTime(0, now, 0.05);
       return;
     }
 
-    // V8 firing frequency: 4 firings per rev -> 1000 RPM ≈ 66.7 Hz, 8500 RPM ≈ 566 Hz
-    const f0 = Math.max(32, (rpm / 60) * 2.0); // Half-order rumble base
-    this.oscSub.frequency.setTargetAtTime(f0, now, 0.025);
-    this.oscFund.frequency.setTargetAtTime(f0 * 2.0, now, 0.025);
-    this.oscHarm1.frequency.setTargetAtTime(f0 * 3.01, now, 0.025);
-    this.oscHarm2.frequency.setTargetAtTime(f0 * 4.02, now, 0.025);
+    if (
+      this.sampleLoaded &&
+      this.lowLoopSrc &&
+      this.highLoopSrc &&
+      this.lowLoopGain &&
+      this.highLoopGain &&
+      this.sampleFilter &&
+      this.sampleMasterGain
+    ) {
+      // Mute fallback synth
+      if (this.synthGain) this.synthGain.gain.setTargetAtTime(0, now, 0.04);
 
-    const rpmNorm = Math.max(0, Math.min(1, (rpm - 1000) / 7500));
-    const filterCutoff = 220 + rpmNorm * 1350 + throttleLoad * 650 + (turboActive ? 450 : 0);
-    this.engineFilter.frequency.setTargetAtTime(filterCutoff, now, 0.04);
-    this.exhaustFormant.frequency.setTargetAtTime(160 + rpmNorm * 320, now, 0.05);
+      // Pitch-shift real Ferrari V8 loops smoothly across RPM range
+      const lowRate = 0.72 + rpmNorm * 0.72;
+      const highRate = 0.76 + rpmNorm * 0.68;
+      this.lowLoopSrc.playbackRate.setTargetAtTime(lowRate, now, 0.03);
+      this.highLoopSrc.playbackRate.setTargetAtTime(highRate, now, 0.03);
 
-    const vol = 0.14 + rpmNorm * 0.11 + throttleLoad * 0.08;
-    this.engineGain.gain.setTargetAtTime(vol, now, 0.04);
+      // Equal-power crossfade from Low/Mid V8 rumble to High-RPM V8 scream
+      const highMix = Math.min(1, Math.max(0, (rpmNorm - 0.15) / 0.75));
+      this.lowLoopGain.gain.setTargetAtTime(Math.cos(highMix * Math.PI * 0.5), now, 0.04);
+      this.highLoopGain.gain.setTargetAtTime(Math.sin(highMix * Math.PI * 0.5), now, 0.04);
 
-    // Turbo spool whistle
-    const turboFreq = 2100 + rpmNorm * 1800 + (turboActive ? 600 : 0);
+      // Throttle load opens up the exhaust brightness
+      const cutoff = 950 + rpmNorm * 3200 + throttleLoad * 2400 + (turboActive ? 900 : 0);
+      this.sampleFilter.frequency.setTargetAtTime(cutoff, now, 0.04);
+
+      const vol = 0.42 + rpmNorm * 0.24 + throttleLoad * 0.22;
+      this.sampleMasterGain.gain.setTargetAtTime(vol, now, 0.04);
+    } else if (this.oscSub && this.oscFund && this.engineFilter && this.synthGain) {
+      // Fallback synth while sample decodes
+      const f0 = Math.max(34, (rpm / 60) * 2.0);
+      this.oscSub.frequency.setTargetAtTime(f0, now, 0.025);
+      this.oscFund.frequency.setTargetAtTime(f0 * 2.0, now, 0.025);
+      this.engineFilter.frequency.setTargetAtTime(240 + rpmNorm * 1400, now, 0.04);
+      this.synthGain.gain.setTargetAtTime(0.16 + throttleLoad * 0.06, now, 0.04);
+    }
+
+    // Subtle Twin-Turbo Spool Whistle
+    const turboFreq = 2200 + rpmNorm * 1800 + (turboActive ? 550 : 0);
     this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.08);
-    this.turboGain.gain.setTargetAtTime(turboActive ? 0.022 : rpmNorm * throttleLoad * 0.008, now, 0.08);
+    this.turboGain.gain.setTargetAtTime(turboActive ? 0.018 : rpmNorm * throttleLoad * 0.006, now, 0.08);
 
     this.screechGain.gain.setTargetAtTime(Math.min(0.14, screechAmount * 0.14), now, 0.04);
   }
 
-  /**
-   * Plays a crisp DCT gear-shift exhaust pop (upshift) or rev-match bark (downshift).
-   */
   public playGearShift(upshift: boolean) {
-    if (!this.ctx || !this.masterGain || !this.engineGain) return;
+    if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
 
-    // Brief ignition-cut dip on upshift
-    if (upshift) {
-      this.engineGain.gain.setValueAtTime(0.05, now);
-      this.engineGain.gain.setTargetAtTime(0.24, now + 0.05, 0.04);
+    if (upshift && this.sampleMasterGain) {
+      this.sampleMasterGain.gain.setValueAtTime(0.16, now);
+      this.sampleMasterGain.gain.setTargetAtTime(0.65, now + 0.055, 0.04);
     }
 
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(upshift ? 130 : 190, now);
-    osc.frequency.exponentialRampToValueAtTime(upshift ? 52 : 95, now + 0.09);
+    osc.frequency.setValueAtTime(upshift ? 115 : 175, now);
+    osc.frequency.exponentialRampToValueAtTime(upshift ? 48 : 85, now + 0.08);
 
-    gain.gain.setValueAtTime(0.16, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    gain.gain.setValueAtTime(0.1, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
 
     osc.connect(gain);
     gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.11);
+    osc.stop(now + 0.1);
   }
 
   public playBeep(high = false) {
@@ -309,7 +339,7 @@ export class SoundEngine {
       const bassGain = this.ctx.createGain();
       bassOsc.type = mode === '8-BIT RAD' ? 'square' : 'sawtooth';
       bassOsc.frequency.value = bassLine[idx];
-      bassGain.gain.setValueAtTime(0.055, now);
+      bassGain.gain.setValueAtTime(0.045, now);
       bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
       bassOsc.connect(bassGain);
       bassGain.connect(this.masterGain);
@@ -321,7 +351,7 @@ export class SoundEngine {
         const leadGain = this.ctx.createGain();
         leadOsc.type = mode === '8-BIT RAD' ? 'square' : 'triangle';
         leadOsc.frequency.value = leadLine[(this.step / 2) % leadLine.length];
-        leadGain.gain.setValueAtTime(0.045, now);
+        leadGain.gain.setValueAtTime(0.038, now);
         leadGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
         leadOsc.connect(leadGain);
         leadGain.connect(this.masterGain);
@@ -345,12 +375,74 @@ export class SoundEngine {
   }
 }
 
-function makeExhaustSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
-  const n = 256;
-  const curve = new Float32Array(new ArrayBuffer(n * 4));
-  for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
-    curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+/**
+ * Scans the decoded Ferrari recording to locate a steady low/mid-RPM window
+ * and a sustained high-RPM rev window.
+ */
+function findBestRpmWindows(buffer: AudioBuffer, windowSec: number): { lowStart: number; highStart: number } {
+  const sr = buffer.sampleRate;
+  const ch = buffer.getChannelData(0);
+  const winSamples = Math.floor(windowSec * sr);
+  const stepSamples = Math.floor(0.25 * sr);
+
+  let lowStart = 1.0;
+  let lowScore = Infinity;
+  let highStart = Math.max(0, buffer.duration * 0.5);
+  let highScore = -1;
+
+  for (let start = Math.floor(0.5 * sr); start + winSamples < ch.length - Math.floor(0.5 * sr); start += stepSamples) {
+    let sumSq = 0;
+    for (let i = 0; i < winSamples; i += 4) {
+      const v = ch[start + i];
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / (winSamples / 4));
+    const tSec = start / sr;
+
+    // Pick an audible but moderate steady idle/cruise section for low loop
+    if (rms > 0.035 && rms < lowScore) {
+      lowScore = rms;
+      lowStart = tSec;
+    }
+    // Pick the loudest sustained rev section for high loop
+    if (rms > highScore) {
+      highScore = rms;
+      highStart = tSec;
+    }
   }
-  return curve;
+
+  return { lowStart, highStart };
+}
+
+/**
+ * Extracts a seamless, click-free looping AudioBuffer by crossfading the tail
+ * into the head using a raised-cosine fade.
+ */
+function extractCrossfadedLoop(
+  ctx: AudioContext,
+  src: AudioBuffer,
+  startSec: number,
+  durSec: number,
+  fadeSec: number
+): AudioBuffer {
+  const sr = src.sampleRate;
+  const totalSamples = Math.floor(durSec * sr);
+  const fadeSamples = Math.floor(fadeSec * sr);
+  const startSample = Math.min(Math.floor(startSec * sr), Math.max(0, src.length - totalSamples - fadeSamples));
+
+  const out = ctx.createBuffer(src.numberOfChannels, totalSamples, sr);
+  for (let c = 0; c < src.numberOfChannels; c++) {
+    const inData = src.getChannelData(c);
+    const outData = out.getChannelData(c);
+    for (let i = 0; i < totalSamples; i++) {
+      outData[i] = inData[startSample + i] || 0;
+    }
+    // Crossfade end overlap into start for zero-click seamless looping
+    for (let i = 0; i < fadeSamples; i++) {
+      const alpha = 0.5 * (1 - Math.cos((Math.PI * i) / fadeSamples));
+      const tailSample = inData[startSample + totalSamples + i] || 0;
+      outData[i] = outData[i] * alpha + tailSample * (1 - alpha);
+    }
+  }
+  return out;
 }
