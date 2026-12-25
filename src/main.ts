@@ -15,12 +15,14 @@ const hud = {
   progressCar: document.getElementById('hud-progress-car') || document.querySelector('.progress-car')!,
   dist: document.getElementById('hud-dist')!,
   speed: document.getElementById('hud-speed')!,
+  gear: document.getElementById('hud-gear')!,
   turboFill: document.getElementById('hud-turbo-fill')!,
   rpmBar: document.getElementById('hud-rpm-bar')!,
   radioLabel: document.getElementById('hud-radio')!,
   camLabel: document.getElementById('hud-cam')!,
   announcement: document.getElementById('announcement')!,
   overlayTitle: document.getElementById('overlay-title')!,
+  overlayPause: document.getElementById('overlay-pause')!,
   overlayGameover: document.getElementById('overlay-gameover')!,
   gameoverTitle: document.getElementById('gameover-title')!,
   gameoverSubtitle: document.getElementById('gameover-subtitle')!,
@@ -55,4 +57,20 @@ document.getElementById('btn-radio')?.addEventListener('click', () => {
 
 document.getElementById('btn-cam')?.addEventListener('click', () => {
   game.toggleCamera();
+});
+
+document.getElementById('btn-menu')?.addEventListener('click', () => {
+  game.pauseGame();
+});
+
+document.getElementById('btn-resume')?.addEventListener('click', () => {
+  game.resumeGame();
+});
+
+document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
+  game.startGame();
+});
+
+document.getElementById('btn-main-menu')?.addEventListener('click', () => {
+  game.returnToMainMenu();
 });

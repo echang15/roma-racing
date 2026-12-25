@@ -4,21 +4,29 @@ const RADIO_MODES: RadioMode[] = ['OUTRUN SYNTH', '8-BIT RAD', 'OFF'];
 
 /**
  * Procedural Web Audio API sound engine:
- * - Ferrari V8 twin-turbo synth + turbo whistle
- * - Tire screech, collision crunch, checkpoint fanfare, countdown beeps
- * - Toggleable synthwave / 8-bit chiptune background music
+ * - Multi-harmonic Ferrari Twin-Turbo V8 synthesis driven by real RPM, throttle load & gear shifts
+ * - WaveShaper exhaust saturation + resonant intake/exhaust filtering + turbo spool whistle
+ * - DCT upshift pop / downshift rev-match blip, tire screech, crash & checkpoint SFX
+ * - Toggleable synthwave / 8-bit chiptune background radio
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
 
-  // Engine nodes
-  private osc1: OscillatorNode | null = null;
-  private osc2: OscillatorNode | null = null;
+  // V8 Engine nodes
+  private oscSub: OscillatorNode | null = null;
+  private oscFund: OscillatorNode | null = null;
+  private oscHarm1: OscillatorNode | null = null;
+  private oscHarm2: OscillatorNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private exhaustFormant: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
 
-  // Screech nodes
+  // Turbo spool whistle
+  private turboOsc: OscillatorNode | null = null;
+  private turboGain: GainNode | null = null;
+
+  // Tire screech
   private screechGain: GainNode | null = null;
 
   // Radio BGM
@@ -34,35 +42,84 @@ export class SoundEngine {
       return;
     }
 
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.ctx = new AudioCtx();
 
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = 0.42;
+    this.masterGain.gain.value = 0.44;
     this.masterGain.connect(this.ctx.destination);
 
-    // Engine synth
-    this.osc1 = this.ctx.createOscillator();
-    this.osc2 = this.ctx.createOscillator();
-    this.osc1.type = 'sawtooth';
-    this.osc2.type = 'triangle';
+    // 1. Ferrari V8 Multi-Oscillator Stack + Soft-Clip WaveShaper Saturation
+    this.oscSub = this.ctx.createOscillator();
+    this.oscFund = this.ctx.createOscillator();
+    this.oscHarm1 = this.ctx.createOscillator();
+    this.oscHarm2 = this.ctx.createOscillator();
+
+    this.oscSub.type = 'triangle';
+    this.oscFund.type = 'sawtooth';
+    this.oscHarm1.type = 'sawtooth';
+    this.oscHarm2.type = 'triangle';
+
+    const gSub = this.ctx.createGain();
+    const gFund = this.ctx.createGain();
+    const gHarm1 = this.ctx.createGain();
+    const gHarm2 = this.ctx.createGain();
+    gSub.gain.value = 0.48;
+    gFund.gain.value = 0.35;
+    gHarm1.gain.value = 0.22;
+    gHarm2.gain.value = 0.14;
+
+    const shaper = this.ctx.createWaveShaper();
+    shaper.curve = makeExhaustSaturationCurve(22);
+    shaper.oversample = '2x';
+
+    this.exhaustFormant = this.ctx.createBiquadFilter();
+    this.exhaustFormant.type = 'peaking';
+    this.exhaustFormant.frequency.value = 240;
+    this.exhaustFormant.Q.value = 1.6;
+    this.exhaustFormant.gain.value = 5.5;
 
     this.engineFilter = this.ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
-    this.engineFilter.frequency.value = 320;
+    this.engineFilter.frequency.value = 280;
+    this.engineFilter.Q.value = 2.2;
 
     this.engineGain = this.ctx.createGain();
-    this.engineGain.gain.value = 0.0;
+    this.engineGain.gain.value = 0;
 
-    this.osc1.connect(this.engineFilter);
-    this.osc2.connect(this.engineFilter);
+    this.oscSub.connect(gSub);
+    this.oscFund.connect(gFund);
+    this.oscHarm1.connect(gHarm1);
+    this.oscHarm2.connect(gHarm2);
+
+    gSub.connect(shaper);
+    gFund.connect(shaper);
+    gHarm1.connect(shaper);
+    gHarm2.connect(shaper);
+
+    shaper.connect(this.exhaustFormant);
+    this.exhaustFormant.connect(this.engineFilter);
     this.engineFilter.connect(this.engineGain);
     this.engineGain.connect(this.masterGain);
 
-    this.osc1.start();
-    this.osc2.start();
+    this.oscSub.start();
+    this.oscFund.start();
+    this.oscHarm1.start();
+    this.oscHarm2.start();
 
-    // Tire screech noise generator
+    // 2. Twin-Turbo Spool Whistle
+    this.turboOsc = this.ctx.createOscillator();
+    this.turboOsc.type = 'sine';
+    this.turboOsc.frequency.value = 2400;
+    this.turboGain = this.ctx.createGain();
+    this.turboGain.gain.value = 0;
+    this.turboOsc.connect(this.turboGain);
+    this.turboGain.connect(this.masterGain);
+    this.turboOsc.start();
+
+    // 3. Tire Screech Noise Generator
     const bufferSize = this.ctx.sampleRate * 1.5;
     const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
@@ -76,8 +133,8 @@ export class SoundEngine {
 
     const bandpass = this.ctx.createBiquadFilter();
     bandpass.type = 'bandpass';
-    bandpass.frequency.value = 1400;
-    bandpass.Q.value = 4.5;
+    bandpass.frequency.value = 1450;
+    bandpass.Q.value = 5.0;
 
     this.screechGain = this.ctx.createGain();
     this.screechGain.gain.value = 0;
@@ -99,35 +156,97 @@ export class SoundEngine {
     return this.getRadioMode();
   }
 
-  public updateEngine(speedKmh: number, turboActive: boolean, screechAmount: number, active: boolean) {
-    if (!this.ctx || !this.osc1 || !this.osc2 || !this.engineFilter || !this.engineGain || !this.screechGain) {
+  /**
+   * Updates the V8 engine synthesis from real RPM (1000..8500), throttle load (0..1),
+   * turbo state, and tire screech.
+   */
+  public updateEngine(
+    rpm: number,
+    throttleLoad: number,
+    turboActive: boolean,
+    screechAmount: number,
+    active: boolean
+  ) {
+    if (
+      !this.ctx ||
+      !this.oscSub ||
+      !this.oscFund ||
+      !this.oscHarm1 ||
+      !this.oscHarm2 ||
+      !this.engineFilter ||
+      !this.exhaustFormant ||
+      !this.engineGain ||
+      !this.turboOsc ||
+      !this.turboGain ||
+      !this.screechGain
+    ) {
       return;
     }
 
     const now = this.ctx.currentTime;
     if (!active) {
-      this.engineGain.gain.setTargetAtTime(0, now, 0.08);
+      this.engineGain.gain.setTargetAtTime(0, now, 0.06);
+      this.turboGain.gain.setTargetAtTime(0, now, 0.05);
       this.screechGain.gain.setTargetAtTime(0, now, 0.05);
       return;
     }
 
-    // Simulate 5-speed gear ratios for authentic Ferrari V8 upshift sound
-    const gearRatio = (speedKmh % 52) / 52;
-    const baseFreq = 58 + speedKmh * 0.65 + gearRatio * 42 + (turboActive ? 28 : 0);
+    // V8 firing frequency: 4 firings per rev -> 1000 RPM ≈ 66.7 Hz, 8500 RPM ≈ 566 Hz
+    const f0 = Math.max(32, (rpm / 60) * 2.0); // Half-order rumble base
+    this.oscSub.frequency.setTargetAtTime(f0, now, 0.025);
+    this.oscFund.frequency.setTargetAtTime(f0 * 2.0, now, 0.025);
+    this.oscHarm1.frequency.setTargetAtTime(f0 * 3.01, now, 0.025);
+    this.oscHarm2.frequency.setTargetAtTime(f0 * 4.02, now, 0.025);
 
-    this.osc1.frequency.setTargetAtTime(baseFreq, now, 0.04);
-    this.osc2.frequency.setTargetAtTime(baseFreq * 1.505, now, 0.04);
-    this.engineFilter.frequency.setTargetAtTime(280 + speedKmh * 4.5 + (turboActive ? 500 : 0), now, 0.05);
-    this.engineGain.gain.setTargetAtTime(0.14 + Math.min(0.12, speedKmh / 1400), now, 0.06);
+    const rpmNorm = Math.max(0, Math.min(1, (rpm - 1000) / 7500));
+    const filterCutoff = 220 + rpmNorm * 1350 + throttleLoad * 650 + (turboActive ? 450 : 0);
+    this.engineFilter.frequency.setTargetAtTime(filterCutoff, now, 0.04);
+    this.exhaustFormant.frequency.setTargetAtTime(160 + rpmNorm * 320, now, 0.05);
+
+    const vol = 0.14 + rpmNorm * 0.11 + throttleLoad * 0.08;
+    this.engineGain.gain.setTargetAtTime(vol, now, 0.04);
+
+    // Turbo spool whistle
+    const turboFreq = 2100 + rpmNorm * 1800 + (turboActive ? 600 : 0);
+    this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.08);
+    this.turboGain.gain.setTargetAtTime(turboActive ? 0.022 : rpmNorm * throttleLoad * 0.008, now, 0.08);
 
     this.screechGain.gain.setTargetAtTime(Math.min(0.14, screechAmount * 0.14), now, 0.04);
+  }
+
+  /**
+   * Plays a crisp DCT gear-shift exhaust pop (upshift) or rev-match bark (downshift).
+   */
+  public playGearShift(upshift: boolean) {
+    if (!this.ctx || !this.masterGain || !this.engineGain) return;
+    const now = this.ctx.currentTime;
+
+    // Brief ignition-cut dip on upshift
+    if (upshift) {
+      this.engineGain.gain.setValueAtTime(0.05, now);
+      this.engineGain.gain.setTargetAtTime(0.24, now + 0.05, 0.04);
+    }
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(upshift ? 130 : 190, now);
+    osc.frequency.exponentialRampToValueAtTime(upshift ? 52 : 95, now + 0.09);
+
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
   }
 
   public playBeep(high = false) {
     if (!this.ctx || !this.masterGain) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = 'square';
+    osc.type = 'triangle';
     osc.frequency.value = high ? 880 : 440;
     gain.gain.setValueAtTime(0.18, this.ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + (high ? 0.35 : 0.16));
@@ -186,25 +305,23 @@ export class SoundEngine {
       const now = this.ctx.currentTime;
       const idx = this.step % 8;
 
-      // Bass pulse
       const bassOsc = this.ctx.createOscillator();
       const bassGain = this.ctx.createGain();
       bassOsc.type = mode === '8-BIT RAD' ? 'square' : 'sawtooth';
       bassOsc.frequency.value = bassLine[idx];
-      bassGain.gain.setValueAtTime(0.07, now);
+      bassGain.gain.setValueAtTime(0.055, now);
       bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
       bassOsc.connect(bassGain);
       bassGain.connect(this.masterGain);
       bassOsc.start(now);
       bassOsc.stop(now + 0.17);
 
-      // Lead arpeggio every 2nd step
       if (this.step % 2 === 0) {
         const leadOsc = this.ctx.createOscillator();
         const leadGain = this.ctx.createGain();
         leadOsc.type = mode === '8-BIT RAD' ? 'square' : 'triangle';
         leadOsc.frequency.value = leadLine[(this.step / 2) % leadLine.length];
-        leadGain.gain.setValueAtTime(0.06, now);
+        leadGain.gain.setValueAtTime(0.045, now);
         leadGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
         leadOsc.connect(leadGain);
         leadGain.connect(this.masterGain);
@@ -226,4 +343,14 @@ export class SoundEngine {
       this.ctx = null;
     }
   }
+}
+
+function makeExhaustSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
+  const n = 256;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+  }
+  return curve;
 }

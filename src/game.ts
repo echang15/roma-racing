@@ -10,8 +10,11 @@ import { createStageEnvironment } from './environment';
 import { TrafficManager } from './traffic';
 import { SoundEngine } from './audio';
 
-type GameState = 'title' | 'countdown' | 'racing' | 'gameover';
+type GameState = 'title' | 'countdown' | 'racing' | 'paused' | 'gameover';
 type CameraMode = 'CHASE' | 'BUMPER';
+
+// 6-speed DCT gear ranges (km/h)
+const GEAR_MAX_KMH = [55, 95, 135, 175, 215, 258];
 
 interface HudElements {
   hudTop: HTMLElement;
@@ -25,12 +28,14 @@ interface HudElements {
   progressCar: HTMLElement;
   dist: HTMLElement;
   speed: HTMLElement;
+  gear: HTMLElement;
   turboFill: HTMLElement;
   rpmBar: HTMLElement;
   radioLabel: HTMLElement;
   camLabel: HTMLElement;
   announcement: HTMLElement;
   overlayTitle: HTMLElement;
+  overlayPause: HTMLElement;
   overlayGameover: HTMLElement;
   gameoverTitle: HTMLElement;
   gameoverSubtitle: HTMLElement;
@@ -64,6 +69,8 @@ export class Game {
   private playerX = 0;
   private steerValue = 0;
   private speed = 0; // m/s
+  private currentGear = 1;
+  private engineRpm = 1200;
   private turbo = 100;
   private timeLeft = 55;
   private score = 0;
@@ -173,6 +180,13 @@ export class Game {
       if (e.code === 'KeyM') {
         this.toggleRadio();
       }
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (this.state === 'racing') {
+          this.pauseGame();
+        } else if (this.state === 'paused') {
+          this.resumeGame();
+        }
+      }
     });
 
     window.addEventListener('keyup', (e) => {
@@ -194,6 +208,31 @@ export class Game {
     this.sound.init();
     const mode = this.sound.cycleRadio();
     this.hud.radioLabel.textContent = mode === 'OFF' ? 'RADIO: OFF' : `FM: ${mode}`;
+  }
+
+  public pauseGame() {
+    if (this.state !== 'racing') return;
+    this.state = 'paused';
+    this.sound.updateEngine(1000, 0, false, 0, false);
+    this.hud.overlayPause.classList.remove('hidden');
+  }
+
+  public resumeGame() {
+    if (this.state !== 'paused') return;
+    this.state = 'racing';
+    this.lastTime = performance.now();
+    this.hud.overlayPause.classList.add('hidden');
+  }
+
+  public returnToMainMenu() {
+    this.state = 'title';
+    this.sound.updateEngine(1000, 0, false, 0, false);
+    this.hud.overlayPause.classList.add('hidden');
+    this.hud.overlayGameover.classList.add('hidden');
+    this.hud.hudTop.classList.add('hidden');
+    this.hud.hudBottom.classList.add('hidden');
+    this.hud.overlayTitle.classList.remove('hidden');
+    this.loadStage(this.selectedStageIdx);
   }
 
   public startGame() {
@@ -241,6 +280,8 @@ export class Game {
     this.playerX = 0;
     this.steerValue = 0;
     this.speed = 0;
+    this.currentGear = 1;
+    this.engineRpm = 1200;
     this.turbo = 100;
     this.nextCheckpointIdx = 0;
     this.crashTimer = 0;
@@ -254,6 +295,7 @@ export class Game {
     this.lastCountdownBeep = -1;
 
     this.hud.overlayTitle.classList.add('hidden');
+    this.hud.overlayPause.classList.add('hidden');
     this.hud.overlayGameover.classList.add('hidden');
     this.hud.hudTop.classList.remove('hidden');
     this.hud.hudBottom.classList.remove('hidden');
@@ -287,6 +329,8 @@ export class Game {
       this.updateCountdown(dt);
     } else if (this.state === 'racing') {
       this.updateRacing(dt);
+    } else if (this.state === 'paused') {
+      this.sound.updateEngine(1000, 0, false, 0, false);
     }
 
     this.composer.render();
@@ -310,7 +354,7 @@ export class Game {
     this.camera.position.copy(camPos);
     this.camera.lookAt(sample.position.clone().add(new THREE.Vector3(0, 0.75, 0)));
     this.world.updateSky(this.camera.position, this.titleAngle);
-    this.sound.updateEngine(0, false, 0, false);
+    this.sound.updateEngine(1000, 0, false, 0, false);
   }
 
   private updateCountdown(dt: number) {
@@ -414,6 +458,28 @@ export class Game {
     if (speedKmh > this.topSpeedKmh) this.topSpeedKmh = speedKmh;
     this.score += Math.round(this.speed * dt * (turboActive ? 4.5 : 2.5));
 
+    // 6-Speed DCT Gearbox & Realistic RPM Calculation
+    let targetGear = 1;
+    for (let g = 0; g < GEAR_MAX_KMH.length; g++) {
+      if (speedKmh <= GEAR_MAX_KMH[g]) {
+        targetGear = g + 1;
+        break;
+      }
+      targetGear = 6;
+    }
+
+    if (targetGear !== this.currentGear) {
+      const upshift = targetGear > this.currentGear;
+      this.currentGear = targetGear;
+      this.sound.playGearShift(upshift);
+    }
+
+    const gearMin = this.currentGear === 1 ? 0 : GEAR_MAX_KMH[this.currentGear - 2] - 12;
+    const gearMax = GEAR_MAX_KMH[this.currentGear - 1];
+    const gearRatio = THREE.MathUtils.clamp((speedKmh - gearMin) / Math.max(1, gearMax - gearMin), 0, 1);
+    const targetRpm = speedKmh < 2 ? 1100 + (accel ? 1800 : 0) : 2200 + gearRatio * 6200;
+    this.engineRpm += (targetRpm - this.engineRpm) * Math.min(1, dt * 14);
+
     // Traffic update & collision check
     this.traffic.update(dt, this.playerDistance);
     if (this.invulnTimer <= 0 && this.crashTimer <= 0) {
@@ -460,7 +526,8 @@ export class Game {
     this.placePlayerAndCamera(dt, this.steerValue, brake, turboActive, lateralG);
 
     const screech = (Math.abs(this.steerValue) > 0.55 && this.speed > 35) || offRoad ? 1 : 0;
-    this.sound.updateEngine(speedKmh, turboActive, screech, true);
+    const throttleLoad = accel ? 1.0 : brake ? 0.1 : 0.25;
+    this.sound.updateEngine(this.engineRpm, throttleLoad, turboActive, screech, true);
     this.updateHud(speedKmh, turboActive);
   }
 
@@ -529,7 +596,7 @@ export class Game {
     this.world.updateSky(this.camera.position, 0);
   }
 
-  private updateHud(speedKmh: number, turboActive: boolean) {
+  private updateHud(speedKmh: number, _turboActive: boolean) {
     this.hud.score.textContent = String(this.score).padStart(6, '0');
     const tInt = Math.ceil(this.timeLeft);
     this.hud.time.textContent = String(tInt);
@@ -541,9 +608,10 @@ export class Game {
 
     this.hud.dist.textContent = `${this.totalDistanceKm.toFixed(1)} KM`;
     this.hud.speed.textContent = String(speedKmh).padStart(3, '0');
+    this.hud.gear.textContent = speedKmh < 2 ? 'N' : String(this.currentGear);
     this.hud.turboFill.style.width = `${this.turbo.toFixed(0)}%`;
 
-    const rpmRatio = ((speedKmh % 52) / 52) * 0.75 + (turboActive ? 0.25 : 0.15);
+    const rpmRatio = THREE.MathUtils.clamp((this.engineRpm - 1000) / 7500, 0, 1);
     const activeSegs = Math.round(rpmRatio * this.rpmSegments.length);
     this.rpmSegments.forEach((seg, idx) => {
       seg.className = 'rpm-seg';
@@ -558,7 +626,7 @@ export class Game {
 
   private endGame(victory: boolean) {
     this.state = 'gameover';
-    this.sound.updateEngine(0, false, 0, false);
+    this.sound.updateEngine(1000, 0, false, 0, false);
 
     if (this.score > this.bestScore) {
       this.bestScore = this.score;

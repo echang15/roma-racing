@@ -45,6 +45,9 @@
       <!-- Bottom Arcade Dashboard -->
       <div id="hud-bottom" class="hud-bottom hidden">
         <div class="dash-left">
+          <div class="cam-badge" id="btn-menu" title="Pause / Start Menu (ESC)">
+            MENU <span class="key-hint">[ESC]</span>
+          </div>
           <div class="radio-badge" id="btn-radio" title="Toggle Radio (M)">
             <span class="radio-icon">♪</span>
             <span id="hud-radio">FM: OUTRUN SYNTH</span>
@@ -64,6 +67,10 @@
           <div class="rpm-box">
             <div class="hud-label">RPM</div>
             <div class="rpm-bar" id="hud-rpm-bar"></div>
+          </div>
+          <div class="gear-box">
+            <div class="hud-label">GEAR</div>
+            <div id="hud-gear" class="gear-num">N</div>
           </div>
           <div class="speed-box">
             <div id="hud-speed" class="speed-num">000</div>
@@ -109,6 +116,22 @@
             <div><kbd>SHIFT</kbd> / <kbd>SPACE</kbd> Turbo Boost</div>
             <div><kbd>C</kbd> Camera View</div>
             <div><kbd>M</kbd> Radio / Mute</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pause / Start Menu Overlay -->
+      <div id="overlay-pause" class="overlay hidden">
+        <div class="title-card pause-card">
+          <div class="badge-retro">PAUSED</div>
+          <h2 class="game-title" style="font-size: 36px; margin-bottom: 18px;">
+            <span class="title-roma">START</span>
+            <span class="title-racer">MENU</span>
+          </h2>
+          <div class="pause-actions">
+            <button id="btn-resume" class="start-btn">RESUME RACE</button>
+            <button id="btn-pause-restart" class="menu-btn">RESTART STAGE</button>
+            <button id="btn-main-menu" class="menu-btn">MAIN START MENU</button>
           </div>
         </div>
       </div>
